@@ -35,6 +35,7 @@
 #include "sight_manager_space.h"
 #include "script_attachment_manager.h"
 #include "WeaponBinoculars.h"
+#include "instance_record_script.h"
 
 using namespace luabind;
 
@@ -218,6 +219,74 @@ class_<CScriptGameObject> script_register_game_object2(class_<CScriptGameObject>
 
 		// demonized: list all bones
 		.def("list_bones", SAFE_WRAP(&CScriptGameObject::list_bones))
+
+		// Instance record of an inventory item
+		.def("instance_section", &instance_record_script::go_instance_section)
+		.def("get_override", &instance_record_script::go_get_override)
+		.def("set_override", &instance_record_script::go_set_override)
+		.def("set_override", &instance_record_script::go_set_override_reload)
+		.def("set_override", &instance_record_script::go_clear_override) // set_override(key) clears
+		.def("clear_override", &instance_record_script::go_clear_override)
+		.def("get_overrides", &instance_record_script::go_get_overrides, raw<1>())
+		.def("get_overrides", &instance_record_script::go_get_overrides_filter, raw<1>())
+		.def("is_state_override", &instance_record_script::go_is_state_override)
+		.def("record_counters", &instance_record_script::go_record_counters, raw<1>())
+		.def("get_parts", &instance_record_script::go_get_parts, raw<1>())
+		.def("record_add_part", &instance_record_script::go_add_part)
+		.def("record_add_part", &instance_record_script::go_add_part_pos)
+		.def("record_remove_part", &instance_record_script::go_remove_part)
+		.def("record_size", &instance_record_script::go_record_size)
+		.def("add_modifier", &instance_record_script::go_add_modifier)
+		.def("add_modifier", &instance_record_script::go_add_modifier_mode)
+		.def("remove_modifier", &instance_record_script::go_remove_modifier)
+		.def("remove_modifier", &instance_record_script::go_remove_modifier_key)
+		.def("get_modifiers", &instance_record_script::go_get_modifiers, raw<1>())
+		.def("get_modifiers", &instance_record_script::go_get_modifiers_key, raw<1>())
+		.def("explain_stat", &instance_record_script::go_explain_stat, raw<1>())
+		.def("get_part_prop", &instance_record_script::go_get_part_prop)
+		.def("set_part_prop", &instance_record_script::go_set_part_prop)
+		.def("get_part_tree", &instance_record_script::go_get_part_tree, raw<1>())
+		.def("set_part_bone_visible", &instance_record_script::go_set_part_bone_visible)
+		.def("set_part_bone_visible", &instance_record_script::go_set_part_bone_visible_view)
+		.def("attach_part_light", &instance_record_script::go_attach_part_light)
+		.def("attach_part_light", &instance_record_script::go_attach_part_light_bone)
+		.def("detach_part_light", &instance_record_script::go_detach_part_light)
+		.def("get_part_tree_stats", &instance_record_script::go_get_part_tree_stats, raw<1>())
+		.def("set_part_on", &instance_record_script::go_set_part_on)
+		.def("set_part_on", &instance_record_script::go_set_part_on_kind)
+		.def("get_part_mounts", &instance_record_script::go_get_part_mounts, raw<1>())
+		.def("find_mount_for", &instance_record_script::go_find_mount_for, raw<1>())
+		.def("find_mounts_for", &instance_record_script::go_find_mounts_for, raw<1>())
+		.def("drop_mount_for", &instance_record_script::go_drop_mount_for, raw<1>())
+		.def("fit_dropped", &instance_record_script::go_fit_dropped)
+		.def("set_paintjob", &instance_record_script::go_set_paintjob)
+		.def("get_paintjob", &instance_record_script::go_get_paintjob)
+		.def("set_part_paintjob", &instance_record_script::go_set_part_paintjob)
+		.def("get_part_paintjob", &instance_record_script::go_get_part_paintjob)
+		.def("get_mesh_textures", &instance_record_script::go_get_mesh_textures, raw<1>())
+		.def("roll_parts", &instance_record_script::go_roll_parts)
+		.def("roll_parts", &instance_record_script::go_roll_parts_tier)
+		.def("set_part_condition", &instance_record_script::go_set_part_condition)
+		.def("get_part_condition", &instance_record_script::go_get_part_condition)
+		.def("get_parts_value", &instance_record_script::go_get_parts_value, raw<1>())
+		.def("is_part_on", &instance_record_script::go_is_part_on)
+		.def("is_part_on", &instance_record_script::go_is_part_on_kind)
+		.def("is_part_powered", &instance_record_script::go_is_part_powered)
+		.def("toggle_part_lights", &instance_record_script::go_toggle_part_lights)
+		.def("toggle_part_lights", &instance_record_script::go_toggle_part_lights_kind)
+		.def("get_hud_aim_offset", &instance_record_script::go_get_hud_aim_offset, raw<1>())
+		.def("get_mount_aim", &instance_record_script::go_get_mount_aim, raw<1>())
+		.def("get_roles", &instance_record_script::go_get_roles, raw<1>())
+		.def("has_part_role", &instance_record_script::go_has_part_role)
+		.def("get_part_roles", &instance_record_script::go_get_part_roles, raw<1>())
+		.def("fit_part", &instance_record_script::go_fit_part_item)
+		.def("fit_part", &instance_record_script::go_fit_part_item_props)
+		.def("fit_part", &instance_record_script::go_fit_part_section)
+		.def("fit_part", &instance_record_script::go_fit_part_section_props)
+		.def("remove_part", &instance_record_script::go_take_off_part, raw<1>())
+		.def("remove_part", &instance_record_script::go_take_off_part_opts, raw<1>())
+		.def("get_part_transform", &instance_record_script::go_get_part_transform, raw<1>())
+		.def("get_part_transform", &instance_record_script::go_get_part_transform_origin, raw<1>())
 
 #ifdef CBULLETMANAGER_EX
 		.def("GetBulletCheckVisual", SAFE_WRAP(&CScriptGameObject::GetBulletCheckVisual))

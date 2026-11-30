@@ -11,6 +11,7 @@
 #include "firedeps.h"
 #include "game_cl_single.h"
 #include "first_bullet_controller.h"
+#include "part_aim.h"
 #include "../Layers/xrRender/xrRender_console.h"
 #include "ActorNightVision.h"
 
@@ -49,6 +50,44 @@ struct SafemodeAnm
 {
 	LPCSTR name;
 	float power, speed;
+};
+
+// Change 3b: the live state a rebuild carries over. Ammo is kept by section name, not by
+// index, so it survives a changed ammo list. Rifle and launcher rounds are kept apart whatever mode the gun is in.
+class CWeaponPartTree;
+class CWeaponPartDevices;
+
+struct SWeaponRuntimeSnapshot
+{
+	xr_vector<shared_str> rounds;   // rifle rounds, m_magazine order: the last one fires next
+	shared_str ammo_type;           // selected rifle ammo
+	shared_str next_ammo_type;      // ammo chosen for the next reload, empty when none
+	xr_vector<shared_str> grenades; // launcher rounds
+	shared_str grenade_type;        // selected launcher ammo
+	bool has_fire_mode = false;
+	int fire_mode = 1;              // the mode itself (1, 3, -1), looked up again in the new list
+	bool gl_mode = false;
+	u8 cur_scope = 0;
+	u8 addon_flags = 0;
+	shared_str scope_name;          // attachable addons that are attached, by item section
+	shared_str silencer_name;
+	shared_str launcher_name;
+	float condition = 1.f;
+	BOOL visible = TRUE;
+	bool zoomed = false;
+};
+
+// What a restore could not keep. Rounds and grenades that no longer fit went to the owner's inventory.
+struct SWeaponRestoreReport
+{
+	u32 rounds_unloaded = 0;
+	u32 grenades_unloaded = 0;
+	bool ammo_type_kept = true;
+	bool fire_mode_kept = true;
+	bool gl_mode_kept = true;
+	xr_string unloaded; // "section x count" list, for logs and the test command
+	xr_string addons_removed; // attached addons the new config no longer takes, given back to the owner
+	xr_string ammo_dropped;   // ammo sections in the config that do not exist
 };
 
 class CWeapon : public CHudItemObject,
@@ -123,6 +162,69 @@ public:
 	virtual void shedule_Update(u32 dt);
 
 	virtual void renderable_Render();
+
+	// 4b: parts drawn from the record's placement, in both views
+	virtual void RenderAttachments();
+	virtual void render_hud_parts(IKinematics* model, const Fmatrix& xform);
+	virtual void on_instance_parts_changed() { m_part_tree_dirty = true; m_role_parts_dirty = true; }
+
+	// 5b: the subsystems fitted parts take over, by role. A subsystem with role parts
+	// is the parts'; the others stay vanilla (grandfathering).
+	enum EPartSubsystem { PART_SIGHT = 0, PART_MUZZLE, PART_LAUNCHER, PART_SUBSYSTEMS };
+	static LPCSTR part_subsystem_role(EPartSubsystem s);
+	const xr_vector<u16>& role_parts(EPartSubsystem s);   // fitted parts with that role, in record order
+	bool part_takes_over(EPartSubsystem s) { return !role_parts(s).empty(); }
+	// The sight in use: the state value active_sight when it names a fitted sight, else the sight with the
+	// fewest mounts between it and the gun, then the first in the record. 0 when there is none.
+	u16 active_sight();
+	// A vanilla scope, silencer or launcher for a subsystem that parts have taken over: can't be attached
+	bool vanilla_addon_blocked(PIItem item);
+
+	// 5c: aim offsets from the config section (a sight part's data or a script override) over the HUD section's.
+	// part_aim_pos / part_aim_rot replace aim_hud_offset_pos / rot, part_aim_alt_pos / rot the alt ones, and
+	// part_aim_delta_pos / rot are added to both. Same units as the HUD section.
+	void hud_aim_offset(u8 idx, attachable_hud_item* hi, Fvector& pos, Fvector& rot) const;
+	Fvector m_part_aim[2][2];          // [aim, alt][pos, rot]
+	bool m_part_aim_set[2][2] = {};
+	Fvector m_part_aim_delta[2];       // [pos, rot]
+	// W8: the aim worked out from the fitted sights and the mount chain, under the
+	// part_aim_pos / rot keys and over the HUD section. Used while the HUD draws the gun's own model (with its parts).
+	const part_aim::SAim& mount_aim() const;
+	mutable part_aim::SAim m_mount_aim;
+	mutable bool m_mount_aim_dirty = true;
+	mutable shared_str m_mount_aim_active; // the active_sight value it was worked out with
+	// W8 aim hides: the sight part looked through (0: none), since when, and whether its aim_hides are applied
+	void update_aim_hides();
+	u16 m_aim_hide_part = 0;
+	u32 m_aim_hide_since = 0;
+	bool m_aim_hide_applied = false;
+	void parts_update();                   // rebuilds the part tree if the parts changed, applies the view
+	CWeaponPartTree* part_tree_rw() { parts_update(); return m_part_tree; }
+	const CWeaponPartTree* part_tree() const { return m_part_tree; }
+private:
+	CWeaponPartTree* m_part_tree = nullptr;
+	CWeaponPartDevices* m_part_devices = nullptr; // 5d: light and laser parts
+public:
+	CWeaponPartTree* part_tree_rw_nobuild() { return m_part_tree; }
+	CWeaponPartDevices* part_devices() { return m_part_devices; }
+	void part_devices_sync();
+	// W14: the gun's visual, its own HUD model and every drawn part
+	virtual void paint_apply();
+	const char* part_paintjob(u16 id) const; // the paintjob a part is drawn with, nullptr for none
+protected:
+	bool m_part_tree_dirty = false;
+	IKinematics* m_paint_hud_model = nullptr; // W14: the HUD model painted last; another one is painted again
+	static CWeapon* s_hud_painter;            // W14: the gun that painted a HUD model last (they are pooled)
+	xr_vector<u16> m_role_parts[PART_SUBSYSTEMS];
+	bool m_role_parts_dirty = true;
+	void refresh_role_parts();
+	void parts_rebuild();
+	bool m_in_place_parts = false;     // 4d: a place_parts hook is running
+	xr_vector<shared_str> m_part_hides;   // 4c: gun bones the drawn parts hide
+	xr_vector<shared_str> m_part_unhides; // 4c: bones parts stopped hiding, shown again on the next visibility update
+	xr_vector<shared_str> m_section_hides; // hide_bones: gun bones the section always hides
+	virtual void on_shell_attachments(bool create);
+public:
 	virtual void render_hud_mode();
 	virtual bool need_renderable();
 
@@ -318,6 +420,62 @@ public:
 	//îáíîâëåíèå âèäèìîñòè äëÿ êîñòî÷åê àääîíîâ
 	void UpdateAddonsVisibility();
 	void UpdateHUDAddonsVisibility();
+	// One rule for the addon bones, applied to each model instance
+	void ApplyAddonsVisibility(IKinematics* K, bool hud_copy);
+
+	// Short motion on the world model when an NPC (or anyone not using the first-person view) shoots
+	//
+	void PlayWorldShotMotion();
+	void UpdateWorldMotion();
+	void StopWorldMotion();
+	shared_str m_world_shot_motion;
+	u32 m_world_motion_end = 0; // Device.dwTimeGlobal when the motion ends, 0 when none plays
+	bool m_world_motion_root = false; // the motion pinned the root bone
+
+	// Runtime block of the instance record: fire mode, grenade launcher
+	// mode and the ammo type of each round. Capture fills it from the live weapon, apply puts it back after
+	// net_Spawn, sync sends it to the server when it no longer describes the weapon.
+	virtual void instance_runtime_capture(SInstanceRuntime& rt) const;
+	virtual void instance_runtime_apply(const SInstanceRuntime& rt);
+	virtual bool instance_runtime_is_default(const SInstanceRuntime& rt) const;
+	void instance_runtime_sync();
+	u32 m_instance_sync_time = 0;
+
+	// Change 3a/3b: runs Load again on the live weapon from its config section and puts
+	// back the live state, clamped to the new config (runtime_snapshot / runtime_restore). ReloadConfig (3c) builds
+	// on it.
+	void RerunLoad(SWeaponRestoreReport* report = nullptr);
+	// Console upgrade_fix_test: runs the hit_power_critical and scopes_sect upgrade handlers on this weapon with the
+	// test sections from tests/instance_record, then puts the touched fields back
+	bool upgrade_fix_self_test();
+	// 3c: ReloadConfig requests. A change to the config overrides queues the weapon once; the queue
+	// (CLevel::OnFrame) runs RerunLoad when the weapon can be rebuilt, so several changes give one rebuild.
+	bool can_reload_config() const;
+	void request_reload_config();
+protected:
+	virtual void on_instance_config_changed() { request_reload_config(); }
+public:
+	// 3b. Snapshot reads the live state. Prepare runs just before Load and puts the gun in the layout Load expects
+	// (rifle mode). Restore runs after Load: it rebuilds the magazines from the snapshot, keeps what the new config
+	// still accepts and unloads the rest into the owner's inventory.
+	virtual void runtime_snapshot(SWeaponRuntimeSnapshot& s) const;
+	virtual void runtime_prepare_load() {}
+	virtual void runtime_restore(const SWeaponRuntimeSnapshot& s, SWeaponRestoreReport& r);
+	// Fills a magazine from section names: rounds whose section is in `types` are kept, up to `capacity`, the
+	// ones that fire next first. The rest go to `unload`.
+	void runtime_fill_magazine(xr_vector<CCartridge>& mag, const xr_vector<shared_str>& types,
+		const xr_vector<shared_str>& rounds, u32 capacity, xr_vector<shared_str>& unload) const;
+	// Puts rounds into the owner's inventory: existing boxes are topped up first, then new boxes are spawned.
+	// Without an owner the boxes are spawned where the weapon is.
+	void unload_rounds_to_owner(const xr_vector<shared_str>& rounds, xr_string* log);
+	// Drops ammo sections that do not exist. When none is left, the list is read again from the base section.
+	void runtime_check_ammo_list(xr_vector<shared_str>& types, LPCSTR key, xr_string& log) const;
+	// Attached addons the new config no longer takes are taken off and given to the owner
+	void runtime_restore_addons(const SWeaponRuntimeSnapshot& s, SWeaponRestoreReport& r);
+	static int find_ammo_type(const xr_vector<shared_str>& types, const shared_str& sect);
+	// What Load produces, on one line: list sizes that must not grow and values that must not change when
+	// Load runs again on the same section
+	virtual void LoadSignature(xr_string& out) const;
 	//èíèöèàëèçàöèÿ ñâîéñòâ ïðèñîåäèíåííûõ àääîíîâ
 	virtual void InitAddons();
 

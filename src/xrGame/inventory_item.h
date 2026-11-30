@@ -151,9 +151,9 @@ public:
 	BOOL IsInvalid() const;
 
 	BOOL IsQuestItem() const { return m_flags.test(FIsQuestItem); }
-	virtual u32 Cost() const { return m_cost; }
+	virtual u32 Cost() const { return m_cost + parts_cost(); } // W11: plus the fitted parts'
 	//			u32					Cost				()	const	{ return m_cost; }
-	virtual float Weight() const { return m_weight; }
+	virtual float Weight() const { return m_weight + parts_weight(); } // W11: plus the fitted parts'
 	void SetWeight(float w) { m_weight = w; };
 
 public:
@@ -311,6 +311,89 @@ public:
 	virtual CHudItem* cast_hud_item() { return 0; }
 	virtual CWeaponAmmo* cast_weapon_ammo() { return 0; }
 	virtual CGameObject* cast_game_object() { return 0; }
+
+	////////// instance record //////////////////////////////////////////////
+	// Game-side copy of the server entity's record. Filled from the
+	// server entity in net_Spawn; every change goes to the server as a whole record (GE_INSTANCE_RECORD).
+protected:
+	CSE_InstanceRecord m_instance;
+	// Generated config section ([<base>_i<id>], 2f) while the record needs one; empty otherwise
+	mutable shared_str m_instance_section;
+	// 3c: config overrides changed; the section is rebuilt on its next read, so
+	// several changes in a row build it once
+	mutable bool m_instance_section_stale = false;
+	// 3c: a state value changed and the server copy is behind; sent from UpdateCL at most every 0.5 s, and
+	// always from save and net_Destroy
+	bool m_instance_unsent = false;
+	u32 m_instance_flush_time = 0;
+
+	void refresh_instance_section() const;
+	// Sends the record to the server copy. direct writes it straight into the server entity when the
+	// simulator holds it (save, net_Destroy); otherwise it goes as a GE_INSTANCE_RECORD event.
+	void send_instance_record(bool direct);
+	// After a change to the config overrides. Weapons queue a ReloadConfig; other items read the new section
+	// on their next spawn.
+	virtual void on_instance_config_changed() {}
+	// 4b: the record's parts or their props changed; a weapon rebuilds its part tree
+	virtual void on_instance_parts_changed() {}
+
+	// W11: the fitted parts' inv_weight, and their cost times condition; cached until
+	// the parts change
+	mutable float m_parts_weight = 0.f;
+	mutable u32 m_parts_cost = 0;
+	mutable bool m_parts_value_stale = true;
+	void refresh_parts_value() const;
+	// W14: the paint needs applying again (the record or the visuals changed)
+	bool m_paint_dirty = true;
+	// Paints the item's own visual only; safe before a derived class finished spawning
+	void paint_own_visual();
+
+public:
+	float parts_weight() const
+	{
+		if (m_parts_value_stale)
+			refresh_parts_value();
+		return m_parts_weight;
+	}
+	u32 parts_cost() const
+	{
+		if (m_parts_value_stale)
+			refresh_parts_value();
+		return m_parts_cost;
+	}
+	// W14: the paintjob section on the item itself: the record's self_paintjob (no config default: paint is the player's)
+	shared_str own_paintjob() const;
+	// Applies the paintjobs to every visual the item draws; weapons add their HUD model and parts
+	virtual void paint_apply();
+	bool paint_dirty() const { return m_paint_dirty; }
+
+public:
+	const CSE_InstanceRecord& instance_record() const { return m_instance; }
+	// The item's generated section, or its base section when it has none
+	shared_str instance_section() const;
+	bool has_instance_section() const
+	{
+		if (m_instance_section_stale)
+			refresh_instance_section();
+		return !!m_instance_section.size();
+	}
+	// Section to read config values from: the generated one, else the base. Identity reads keep cNameSect().
+	const shared_str& config_section() const
+	{
+		if (m_instance_section_stale)
+			refresh_instance_section();
+		return m_instance_section.size() ? m_instance_section : m_section_id;
+	}
+	// Replaces the record here and on the server. False for a record from a newer build, which is read-only.
+	// A change to the config overrides is sent at once and rebuilds the section; any other change is sent at
+	// once too, unless defer_send is set (state values, 3c), which only marks it for the next flush.
+	bool set_instance_record(const CSE_InstanceRecord& record, bool defer_send = false);
+	// Sends a deferred change now, if there is one
+	void flush_instance_record(bool direct = false);
+
+	// Test counters (mw_ir.api, 3c): records sent to the server copy, generated sections built at runtime
+	static u32 s_instance_sends;
+	static u32 s_instance_builds;
 
 	////////// upgrades //////////////////////////////////////////////////
 public:
