@@ -9,6 +9,7 @@
 #include "pch_script.h"
 #include "xrServer_Objects_ALife_Items.h"
 #include "xrServer_script_macroses.h"
+#include "../xrGame/instance_record_script.h"
 
 void add_upgrade_script(CSE_ALifeInventoryItem* ta, LPCSTR str)
 {
@@ -18,23 +19,6 @@ void add_upgrade_script(CSE_ALifeInventoryItem* ta, LPCSTR str)
 bool has_upgrade_script(CSE_ALifeInventoryItem* ta, LPCSTR str)
 {
 	return ta->has_upgrade(str);
-}
-
-float get_condition_script(CSE_ALifeInventoryItem* item)
-{
-	return item->m_fCondition;
-}
-
-// the net packet quantises condition over zero to one, anything else corrupts the stored value
-void set_condition_script(CSE_ALifeInventoryItem* item, float value)
-{
-	if (value < 0.f || value > 1.f)
-	{
-		Msg("!cse_alife_inventory_item.condition set to %f, must be between 0 and 1", value);
-		return;
-	}
-
-	item->m_fCondition = value;
 }
 
 using namespace luabind;
@@ -49,6 +33,23 @@ void CSE_ALifeInventoryItem::script_register(lua_State* L)
 		.def("has_upgrade", &has_upgrade)
 		.def("add_upgrade", &add_upgrade)
 		.property("condition", &get_condition_script, &set_condition_script)
+		// the instance record; edits go through the game object while there is one
+		.def("get_override", &instance_record_script::se_get_override)
+		.def("set_override", &instance_record_script::se_set_override)
+		.def("set_override", &instance_record_script::se_set_override_reload)
+		.def("set_override", &instance_record_script::se_clear_override) // set_override(key) clears
+		.def("clear_override", &instance_record_script::se_clear_override)
+		.def("get_overrides", &instance_record_script::se_get_overrides, raw<1>())
+		.def("get_overrides", &instance_record_script::se_get_overrides_filter, raw<1>())
+		.def("is_state_override", &instance_record_script::se_is_state_override)
+		.def("record_size", &instance_record_script::se_record_size)
+		.def("add_modifier", &instance_record_script::se_add_modifier)
+		.def("add_modifier", &instance_record_script::se_add_modifier_mode)
+		.def("remove_modifier", &instance_record_script::se_remove_modifier)
+		.def("remove_modifier", &instance_record_script::se_remove_modifier_key)
+		.def("get_modifiers", &instance_record_script::se_get_modifiers, raw<1>())
+		.def("get_modifiers", &instance_record_script::se_get_modifiers_key, raw<1>())
+		.def("explain_stat", &instance_record_script::se_explain_stat, raw<1>())
 	];
 }
 

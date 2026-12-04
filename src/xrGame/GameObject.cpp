@@ -37,6 +37,8 @@
 #include "CharacterPhysicsSupport.h"
 #include "debug_renderer.h"
 #include "../xrPhysics/PHElement.h"
+#include "instance_section.h"
+#include "../xrEngine/shader_bus.h"
 
 extern MagicBox3 MagicMinBox(int iQuantity, const Fvector* akPoint);
 
@@ -391,7 +393,16 @@ BOOL CGameObject::net_Spawn(CSE_Abstract* DC)
 			spatial.type = (spatial.type | STYPE_VISIBLEFORAI) ^ STYPE_VISIBLEFORAI;
 	}
 
-	reload(*cNameSect());
+	// An item with a generated section reloads its config from it; the script
+	// binder keeps the base, which is how scripts identify the object
+	shared_str config = cNameSect();
+	if (E->cast_inventory_item())
+	{
+		const shared_str generated = instance_section::name(*cNameSect(), ID());
+		if (pSettings->dynamic_section_exist(*generated))
+			config = generated;
+	}
+	reload(*config);
 	if (!g_dedicated_server)
 		CScriptBinder::reload(*cNameSect());
 
@@ -759,9 +770,14 @@ void CGameObject::renderable_Render()
     if (m_instance_holder && !m_instance_holder->ModelInstanceMultirender()) return;
 
 	::Render->set_Transform(&XFORM());
+	// an object drawn by its parent adds its own mask bits to the parent's
+	const u32 bus_tag = ::Render->get_BusTag();
+	if (H_Parent() && renderable.bus_mask)
+		::Render->set_BusTag(bus_tag | (renderable.bus_mask & ShaderBus::mask_live_bits()));
 	::Render->add_Visual(Visual());
 	Visual()->getVisData().hom_frame = Device.dwFrame;
 	RenderAttachments();
+	::Render->set_BusTag(bus_tag);
 }
 
 void CGameObject::RenderAttachments()

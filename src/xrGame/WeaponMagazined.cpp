@@ -150,6 +150,10 @@ void CWeaponMagazined::Load(LPCSTR section)
 
 	m_sSndShotCurrent = IsSilencerAttached() ? "sndSilencerShot" : "sndShot";
 
+	// Only set below when the section has them; a second Load from a section without them must not keep the
+	// old ones
+	m_sSilencerFlameParticles = m_sSilencerSmokeParticles = NULL;
+
 	//звуки и партиклы глушителя, еслит такой есть
 	if (m_eSilencerStatus == ALife::eAddonAttachable || m_eSilencerStatus == ALife::eAddonPermanent ||
 		!m_bUseEngineAttachments)
@@ -201,6 +205,8 @@ void CWeaponMagazined::Load(LPCSTR section)
 	else
 	{
 		m_bHasDifferentFireModes = false;
+		m_aFireModes.clear();
+		m_iPrefferedFireMode = -1;
 	}
 	LoadSilencerKoeffs();
 	LoadScopeKoeffs();
@@ -1563,7 +1569,7 @@ void CWeaponMagazined::InitAddons()
 		m_sSndShotCurrent = "sndSilencerShot";
 
 		//Load silencer values
-		LoadLights(*cNameSect(), "silencer_");
+		LoadLights(*config_section(), "silencer_");
 		ApplySilencerKoeffs();
 	}
 	else
@@ -1573,7 +1579,7 @@ void CWeaponMagazined::InitAddons()
 		m_sSndShotCurrent = "sndShot";
 
 		//Load normal values
-		LoadLights(*cNameSect(), "");
+		LoadLights(*config_section(), "");
 		ResetSilencerKoeffs();
 	}
 
@@ -1763,7 +1769,7 @@ void CWeaponMagazined::OnMotionMark(u32 state, const motion_marks& M, float mark
 	inherited::OnMotionMark(state, M, mark_start, mark_end);
 
     // Edited by Verdatim 18.4.2026
-    shared_str reloadMarkName = READ_IF_EXISTS(pSettings, r_string, cNameSect(), "motion_mark_reload", "");
+    shared_str reloadMarkName = READ_IF_EXISTS(pSettings, r_string, config_section(), "motion_mark_reload", "");
 	if (state == eReload && (reloadMarkName.size() == 0 || reloadMarkName == M.name))
 	{
 		if (bClearJamOnly && (!m_bUseStrictReloadMark || xr_strcmp(M.name.c_str(), "clear_jam") == 0))
@@ -2024,6 +2030,25 @@ bool CWeaponMagazined::GetBriefInfo(II_BriefInfo& info)
 	return true;
 }
 
+// an upgrade sound has to point at a layered sound section or a sound file, otherwise the weapon keeps its own
+static bool upgrade_sound_exists(LPCSTR section, LPCSTR line)
+{
+	string_path name;
+	_GetItem(pSettings->r_string(section, line), 0, name);
+	if (pSettings->section_exist(name))
+		return true;
+
+	xr_strlwr(name);
+	if (strext(name))
+		*strext(name) = 0;
+	xr_strcat(name, ".ogg");
+	if (FS.exist("$game_sounds$", name))
+		return true;
+
+	Msg("! upgrade [%s] %s points to a missing sound, the weapon keeps its own", section, line);
+	return false;
+}
+
 bool CWeaponMagazined::install_upgrade_impl(LPCSTR section, bool test)
 {
 	bool result = inherited::install_upgrade_impl(section, test);
@@ -2050,48 +2075,36 @@ bool CWeaponMagazined::install_upgrade_impl(LPCSTR section, bool test)
 	result |= process_if_exists_set(section, "base_dispersioned_bullets_speed", &CInifile::r_float,
 	                                m_fBaseDispersionedBulletsSpeed, test);
 
+	struct upgrade_sound
+	{
+		LPCSTR line;
+		LPCSTR alias;
+		bool exclusive;
+		ESoundTypes type;
+	};
+
 	// sounds (name of the sound, volume (0.0 - 1.0), delay (sec))
-	result2 = process_if_exists_set(section, "snd_draw", &CInifile::r_string, str, test);
-	if (result2 && !test)
+	// an upgrade sound replaces the loaded one instead of layering on top of it
+	const upgrade_sound sounds[] = {
+		{"snd_draw", "sndShow", false, m_eSoundShow},
+		{"snd_holster", "sndHide", false, m_eSoundHide},
+		{"snd_shoot", "sndShot", false, m_eSoundShot},
+		{"snd_shoot_actor", "sndShotActor", false, m_eSoundShot},
+		{"snd_shoot_actor_first", "sndShotActorFirst", false, m_eSoundShot},
+		{"snd_empty", "sndEmptyClick", false, m_eSoundEmptyClick},
+		{"snd_reload", "sndReload", true, m_eSoundReload},
+		{"snd_reload_empty", "sndReloadEmpty", true, m_eSoundReloadEmpty},
+	};
+	for (const upgrade_sound& snd : sounds)
 	{
-		m_sounds.LoadSound(section, "snd_draw", "sndShow", false, m_eSoundShow);
+		result2 = process_if_exists_set(section, snd.line, &CInifile::r_string, str, test);
+		if (result2 && !test && upgrade_sound_exists(section, snd.line))
+		{
+			m_sounds.UnLoadSound(snd.alias);
+			m_sounds.LoadSound(section, snd.line, snd.alias, snd.exclusive, snd.type);
+		}
+		result |= result2;
 	}
-	result |= result2;
-
-	result2 = process_if_exists_set(section, "snd_holster", &CInifile::r_string, str, test);
-	if (result2 && !test)
-	{
-		m_sounds.LoadSound(section, "snd_holster", "sndHide", false, m_eSoundHide);
-	}
-	result |= result2;
-
-	result2 = process_if_exists_set(section, "snd_shoot", &CInifile::r_string, str, test);
-	if (result2 && !test)
-	{
-		m_sounds.LoadSound(section, "snd_shoot", "sndShot", false, m_eSoundShot);
-	}
-	result |= result2;
-
-	result2 = process_if_exists_set(section, "snd_empty", &CInifile::r_string, str, test);
-	if (result2 && !test)
-	{
-		m_sounds.LoadSound(section, "snd_empty", "sndEmptyClick", false, m_eSoundEmptyClick);
-	}
-	result |= result2;
-
-	result2 = process_if_exists_set(section, "snd_reload", &CInifile::r_string, str, test);
-	if (result2 && !test)
-	{
-		m_sounds.LoadSound(section, "snd_reload", "sndReload", true, m_eSoundReload);
-	}
-	result |= result2;
-
-	result2 = process_if_exists_set(section, "snd_reload_empty", &CInifile::r_string, str, test);
-	if (result2 && !test)
-	{
-		m_sounds.LoadSound(section, "snd_reload_empty", "sndReloadEmpty", true, m_eSoundReloadEmpty);
-	}
-	result |= result2;
 
 	if (m_eSilencerStatus == ALife::eAddonAttachable || m_eSilencerStatus == ALife::eAddonPermanent ||
 		!m_bUseEngineAttachments)
@@ -2101,12 +2114,33 @@ bool CWeaponMagazined::install_upgrade_impl(LPCSTR section, bool test)
 		result |= process_if_exists_set(section, "silencer_smoke_particles", &CInifile::r_string,
 		                                m_sSilencerSmokeParticles, test);
 
-		result2 = process_if_exists_set(section, "snd_silncer_shot", &CInifile::r_string, str, test);
-		if (result2 && !test)
+		// a weapon that only takes a silencer through an upgrade never loaded its own silencer particles and sounds
+		if (!test && !m_sSilencerFlameParticles && pSettings->line_exist(cNameSect().c_str(), "silencer_flame_particles"))
+			m_sSilencerFlameParticles = pSettings->r_string(cNameSect().c_str(), "silencer_flame_particles");
+		if (!test && !m_sSilencerSmokeParticles && pSettings->line_exist(cNameSect().c_str(), "silencer_smoke_particles"))
+			m_sSilencerSmokeParticles = pSettings->r_string(cNameSect().c_str(), "silencer_smoke_particles");
+
+		const upgrade_sound silencer_sounds[] = {
+			{"snd_silncer_shot", "sndSilencerShot", false, m_eSoundShot},
+			{"snd_silncer_shot_actor", "sndSilencerShotActor", false, m_eSoundShot},
+			{"snd_silncer_shoot_actor_first", "sndSilencerShotActorFirst", false, m_eSoundShot},
+			{"snd_silncer_shot_misfire", "sndSilencerShotMisfire", false, m_eSoundShot},
+			{"snd_silncer_shot_misfire_actor", "sndSilencerShotMisfireActor", false, m_eSoundShot},
+		};
+		for (const upgrade_sound& snd : silencer_sounds)
 		{
-			m_sounds.LoadSound(section, "snd_silncer_shot", "sndSilencerShot", false, m_eSoundShot);
+			result2 = process_if_exists_set(section, snd.line, &CInifile::r_string, str, test);
+			if (result2 && !test && upgrade_sound_exists(section, snd.line))
+			{
+				m_sounds.UnLoadSound(snd.alias);
+				m_sounds.LoadSound(section, snd.line, snd.alias, snd.exclusive, snd.type);
+			}
+			else if (!test && !m_sounds.FindSoundItem(snd.alias, false) && pSettings->line_exist(cNameSect().c_str(), snd.line))
+			{
+				m_sounds.LoadSound(cNameSect().c_str(), snd.line, snd.alias, snd.exclusive, snd.type);
+			}
+			result |= result2;
 		}
-		result |= result2;
 	}
 
 	// fov for zoom mode
@@ -2302,4 +2336,67 @@ void CWeaponMagazined::FireBullet(const Fvector& pos,
 	}
 
 	inherited::FireBullet(pos, shot_dir, fire_disp, cartridge, parent_id, weapon_id, send_hit, GetAmmoElapsed());
+}
+
+// The fire mode joins the runtime block
+void CWeaponMagazined::instance_runtime_capture(SInstanceRuntime& rt) const
+{
+	inherited::instance_runtime_capture(rt);
+	rt.fire_mode = u8(m_iCurFireMode & 0xff);
+}
+
+bool CWeaponMagazined::instance_runtime_is_default(const SInstanceRuntime& rt) const
+{
+	// Load starts in the last listed mode
+	const u8 default_mode = m_aFireModes.empty() ? 0 : u8(m_aFireModes.size() - 1);
+	return rt.fire_mode == default_mode && inherited::instance_runtime_is_default(rt);
+}
+
+void CWeaponMagazined::LoadSignature(xr_string& out) const
+{
+	inherited::LoadSignature(out);
+	string128 buf;
+	xr_sprintf(buf, " fire_modes=%u cur_mode=%d silencer_fx=%s", u32(m_aFireModes.size()), m_iCurFireMode,
+		(m_sSilencerFlameParticles && *m_sSilencerFlameParticles) ? m_sSilencerFlameParticles : "-");
+	out += buf;
+}
+
+// The fire mode is kept by value, so it survives a list that changed order or size
+void CWeaponMagazined::runtime_snapshot(SWeaponRuntimeSnapshot& s) const
+{
+	inherited::runtime_snapshot(s);
+	s.has_fire_mode = m_bHasDifferentFireModes && m_iCurFireMode >= 0 && m_iCurFireMode < int(m_aFireModes.size());
+	if (s.has_fire_mode)
+		s.fire_mode = m_aFireModes[m_iCurFireMode];
+}
+
+void CWeaponMagazined::runtime_restore(const SWeaponRuntimeSnapshot& s, SWeaponRestoreReport& r)
+{
+	inherited::runtime_restore(s, r);
+	if (!s.has_fire_mode || m_aFireModes.empty())
+	{
+		r.fire_mode_kept = !s.has_fire_mode;
+		return;
+	}
+	// Load already selected the default mode; keep it when the old one is gone
+	int found = -1;
+	for (u32 i = 0; i < m_aFireModes.size(); ++i)
+		if (m_aFireModes[i] == s.fire_mode)
+			found = int(i);
+	r.fire_mode_kept = found >= 0;
+	if (found >= 0)
+		m_iCurFireMode = found;
+	if (m_bHasDifferentFireModes && smart_cast<CActor*>(H_Parent()))
+		SetQueueSize(GetCurrentFireMode());
+}
+
+void CWeaponMagazined::instance_runtime_apply(const SInstanceRuntime& rt)
+{
+	inherited::instance_runtime_apply(rt);
+	if (!rt.valid || rt.fire_mode >= m_aFireModes.size())
+		return;
+	m_iCurFireMode = rt.fire_mode;
+	// Same rule as OnH_A_Chield: the actor fires in the selected mode, NPCs choose their own bursts
+	if (m_bHasDifferentFireModes && smart_cast<CActor*>(H_Parent()))
+		SetQueueSize(GetCurrentFireMode());
 }
